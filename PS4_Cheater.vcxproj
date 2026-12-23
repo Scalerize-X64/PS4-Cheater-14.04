@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64">
+      <Configuration>Debug</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64">
+      <Configuration>Release</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <ProjectGuid>{4E9777CB-1A84-41F6-ACB0-62EE5C9744AE}</ProjectGuid>
+    <Keyword>ManagedCProj</Keyword>
+    <RootNamespace>PS4_Cheater</RootNamespace>
+    <TargetFrameworkVersion>v4.8</TargetFrameworkVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CLRSupport>true</CLRSupport>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)'=='Release'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v145</PlatformToolset>
+    <CLRSupport>true</CLRSupport>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <PreprocessorDefinitions>DEBUG;_DEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EntryPointSymbol>main</EntryPointSymbol>
+    </Link>
+    <PostBuildEvent>
+      <Command>xcopy /y /e /i "$(ProjectDir)payloads" "$(OutDir)payloads"
+xcopy /y "$(ProjectDir)lib\capstone.dll" "$(OutDir)"
+xcopy /y "$(ProjectDir)lib\keystone.dll" "$(OutDir)"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Release'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <PreprocessorDefinitions>NDEBUG;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EntryPointSymbol>main</EntryPointSymbol>
+    </Link>
+    <PostBuildEvent>
+      <Command>xcopy /y /e /i "$(ProjectDir)payloads" "$(OutDir)payloads"
+xcopy /y "$(ProjectDir)lib\capstone.dll" "$(OutDir)"
+xcopy /y "$(ProjectDir)lib\keystone.dll" "$(OutDir)"</Command>
+    </PostBuildEvent>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <Reference Include="System" />
+    <Reference Include="System.Configuration" />
+    <Reference Include="System.Core" />
+    <Reference Include="System.Drawing" />
+    <Reference Include="System.Windows.Forms" />
+    <Reference Include="System.Web.Extensions" />
+    <Reference Include="System.Xml" />
+    <Reference Include="libdebug">
+      <HintPath>lib\libdebug.dll</HintPath>
+    </Reference>
+    <Reference Include="Be.Windows.Forms.HexBox">
+      <HintPath>lib\Be.Windows.Forms.HexBox.dll</HintPath>
+    </Reference>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="AssemblyInfo.cpp" />
+    <ClCompile Include="CheatList.cpp" />
+    <ClCompile Include="MainForm.cpp" />
+    <ClCompile Include="MainFormLayout.cpp" />
+    <ClCompile Include="MemoryHelper.cpp" />
+    <ClCompile Include="PointerFinder.cpp" />
+    <ClCompile Include="PointerList.cpp" />
+    <ClCompile Include="ProcessManager.cpp" />
+    <ClCompile Include="Program.cpp" />
+    <ClCompile Include="Util.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="app.rc" />
+    <None Include="app.ico" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="CheatList.h" />
+    <ClInclude Include="DataInspector.h" />
+    <ClInclude Include="Disassembler.h" />
+    <ClInclude Include="NumberText.h" />
+    <ClInclude Include="SelectBlockDialog.h" />
+    <ClInclude Include="HexEditor.h" />
+    <ClInclude Include="MainForm.h" />
+    <ClInclude Include="MemoryHelper.h" />
+    <ClInclude Include="MemoryViewByteProvider.h" />
+    <ClInclude Include="NewAddress.h" />
+    <ClInclude Include="PointerFinder.h" />
+    <ClInclude Include="PointerList.h" />
+    <ClInclude Include="PointerResult.h" />
+    <ClInclude Include="PS4APIWarpper.h" />
+    <ClInclude Include="ProcessManager.h" />
+    <ClInclude Include="Util.h" />
+    <ClInclude Include="Theme.h" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>

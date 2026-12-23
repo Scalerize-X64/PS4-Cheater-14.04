@@ -1,0 +1,4 @@
+#include <windows.h>
+
+// The program icon. Replace app.ico with your own .ico file to change it.
+1 ICON "app.ico"
