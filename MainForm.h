@@ -1,4 +1,4 @@
-﻿#pragma once
+#pragma once
 #include "CheatList.h"
 #include "HexEditor.h"
 #include "NewAddress.h"
@@ -67,6 +67,7 @@ namespace PS4_Cheater
         ListViewItem^ ResultRow(int index);
         void ClearResults();
         void result_list_view_RetrieveItem(Object^ sender, RetrieveVirtualItemEventArgs^ e);
+        void result_list_view_Resize(Object^ sender, EventArgs^ e);
 
         // One per reader thread; replaces the C# lambdas
         ref class ScanTask

@@ -105,7 +105,7 @@ namespace PS4_Cheater
         Label^ runState; ToolTip^ runTip;   // stopped / running text beside the breakpoint buttons
         bool stopped, pausedHere;
         // Bytes listed on each side of an opened address
-        literal int Context = 0x200;
+        literal int Context = 0x1200;
         UInt64 listStop, readEnd;   // where the listing ends, and the last readable address for it
         // Trainer header, remembered from the last load or export
         String^ gameName; String^ titleId; String^ gameVersion; String^ author; String^ processName;

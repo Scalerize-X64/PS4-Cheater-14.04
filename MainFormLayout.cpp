@@ -1,4 +1,4 @@
-﻿#include "MainForm.h"
+#include "MainForm.h"
 #include "Theme.h"
 
 using namespace System;
@@ -139,12 +139,13 @@ namespace PS4_Cheater
         result_list_view->GridLines = true;
         result_list_view->HeaderStyle = ColumnHeaderStyle::Nonclickable;
         result_list_view->Dock = DockStyle::Fill;
-        result_list_view->Columns->Add("Address", 120);
-        result_list_view->Columns->Add("Type", 90);
-        result_list_view->Columns->Add("Value", 120);
-        result_list_view->Columns->Add("Previous", 120);
-        result_list_view->Columns->Add("Hex", 120);
+        result_list_view->Columns->Add("Address", 105);
+        result_list_view->Columns->Add("Type", 75);
+        result_list_view->Columns->Add("Value", 105);
+        result_list_view->Columns->Add("Previous", 105);
+        result_list_view->Columns->Add("Hex", 95);
         result_list_view->Columns->Add("Section", 180);
+        result_list_view->Resize += ON(result_list_view_Resize);
         result_list_view->DoubleClick += ON(result_list_view_DoubleClick);
         result_list_view->VirtualMode = true;
         result_list_view->RetrieveVirtualItem +=
@@ -161,27 +162,26 @@ namespace PS4_Cheater
         resultMenu->Opening += gcnew CancelEventHandler(this, &MainForm::result_menu_Opening);
         result_list_view->ContextMenuStrip = resultMenu;
         left->Panel1->Controls->Add(result_list_view);
+        result_list_view_Resize(result_list_view, EventArgs::Empty);
 
         // Cheat list toolbar stays separate from the grid so its scrollbars always fit.
         Panel^ cheatToolbar = gcnew Panel();
         cheatToolbar->Dock = DockStyle::Top;
         cheatToolbar->Height = 36;
         cheatToolbar->Padding = System::Windows::Forms::Padding(2);
-        Button^ newCheatButton = MakeButton("New", ON(add_address_btn_Click));
-        Button^ editCheatButton = MakeButton("Edit Value", ON(edit_cheat_value_Click));
-        Button^ refreshCheatButton = MakeButton("Refresh", ON(refresh_cheat_list_Click));
-        Button^ saveCheatButton = MakeButton("Save", ON(save_address_btn_Click));
-        Button^ loadCheatButton = MakeButton("Load", ON(load_address_btn_Click));
-        array<Button^>^ toolbarButtons = gcnew array<Button^>(5);
+        Button^ newCheatButton = MakeButton("Add New Cheat", ON(add_address_btn_Click));
+        Button^ refreshCheatButton = MakeButton("Refresh Values", ON(refresh_cheat_list_Click));
+        Button^ saveCheatButton = MakeButton("Save Cheats", ON(save_address_btn_Click));
+        Button^ loadCheatButton = MakeButton("Load Cheats", ON(load_address_btn_Click));
+        array<Button^>^ toolbarButtons = gcnew array<Button^>(4);
         toolbarButtons[0] = newCheatButton;
-        toolbarButtons[1] = editCheatButton;
-        toolbarButtons[2] = refreshCheatButton;
-        toolbarButtons[3] = saveCheatButton;
-        toolbarButtons[4] = loadCheatButton;
+        toolbarButtons[1] = refreshCheatButton;
+        toolbarButtons[2] = saveCheatButton;
+        toolbarButtons[3] = loadCheatButton;
         for (int i = 0; i < toolbarButtons->Length; ++i)
         {
-            toolbarButtons[i]->Location = System::Drawing::Point(2 + i * 168, 2);
-            toolbarButtons[i]->Size = System::Drawing::Size(164, 27);
+            toolbarButtons[i]->Location = System::Drawing::Point(2 + i * 210, 2);
+            toolbarButtons[i]->Size = System::Drawing::Size(206, 27);
             toolbarButtons[i]->Anchor = AnchorStyles::Top | AnchorStyles::Left;
             cheatToolbar->Controls->Add(toolbarButtons[i]);
         }
@@ -297,7 +297,7 @@ namespace PS4_Cheater
         Add(scan, filter_box, 104, 184, 56, 16, B | L);
         filter_text = MakeText("anon, exe, Game, dlmalloc", 200);
         filter_text->TextChanged += ON(filter_Changed);
-        Add(scan, filter_text, 164, 181, 122, 21, B | L | R);
+        Add(scan, filter_text, 188, 181, 98, 21, B | L | R);
 
         alignment_box = MakeCheck("Alignment");
         alignment_box->Checked = true;
@@ -330,13 +330,13 @@ namespace PS4_Cheater
         Add(scan, fast_box, 188, 232, 84, 16, B | L);
 
         // Value row
-        Add(scan, MakeLabel("Value:", Color::Black), 66, 260, 41, 12, B | L);
+        Add(scan, MakeLabel("Value:", Color::Black), 12, 260, 41, 12, B | L);
         value_label = MakeLabel("Value:", Color::Black);
         Add(scan, value_label, 186, 260, 41, 12, B | R);
         hex_box = MakeCheck("Hex");
-        Add(scan, hex_box, 12, 283, 42, 16, B | L);
+        Add(scan, hex_box, 240, 283, 42, 16, B | R);
         value_box = MakeText("0", 500);
-        Add(scan, value_box, 66, 281, 220, 21, B | L);
+        Add(scan, value_box, 12, 281, 224, 21, B | L);
         and_label = MakeLabel("and", Color::Black);
         Add(scan, and_label, 160, 284, 23, 12, B | R);
         value_1_box = MakeText("0", 31);

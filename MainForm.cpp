@@ -1,4 +1,4 @@
-﻿#include "MainForm.h"
+#include "MainForm.h"
 #include "Theme.h"
 #include "Disassembler.h"
 
@@ -231,15 +231,13 @@ namespace PS4_Cheater
 
                 SetButtons(false);
                 new_scan_btn->Enabled = true;
-                alignment_box->Enabled = false;
-                auto_pause_box->Enabled = false;
-                select_all->Enabled = false;
                 valueTypeList->Enabled = false;
-                writable_box->Enabled = false;
-                hex_box->Enabled = false;
+                alignment_box->Enabled = false;
                 filter_box->Enabled = false;
+                select_all->Enabled = false;
+                hex_box->Enabled = false;
+                writable_box->Enabled = false;
                 executable_box->Enabled = false;
-                fast_box->Enabled = false;
                 ScanStarted();
                 new_scan_worker->RunWorkerAsync();
                 new_scan_btn->Text = CONSTANT::STOP;
@@ -247,14 +245,13 @@ namespace PS4_Cheater
             else if (new_scan_btn->Text == CONSTANT::NEW_SCAN)
             {
                 valueTypeList->Enabled = true;
+                compareTypeList->Enabled = true;
                 alignment_box->Enabled = true;
-                auto_pause_box->Enabled = true;
+				filter_box->Enabled = true;
                 select_all->Enabled = true;
-                writable_box->Enabled = true;
                 hex_box->Enabled = true;
-                filter_box->Enabled = true;
+                writable_box->Enabled = true;
                 executable_box->Enabled = true;
-				fast_box->Enabled = true;
                 refresh_btn->Enabled = false;
                 next_scan_btn->Enabled = false;
                 new_scan_btn->Text = CONSTANT::FIRST_SCAN;
@@ -451,6 +448,20 @@ namespace PS4_Cheater
         if (resultRows->Count >= 2000) resultRows->Clear();   // only recent rows are worth keeping
         resultRows[index] = item;
         return item;
+    }
+
+    void MainForm::result_list_view_Resize(Object^, EventArgs^)
+    {
+        if (result_list_view == nullptr || result_list_view->Columns->Count < 6)
+            return;
+
+        // Keep the first five columns fixed and let Section consume the remaining width.
+        int fixedWidth = 0;
+        for (int i = 0; i < 5; ++i)
+            fixedWidth += result_list_view->Columns[i]->Width;
+
+        int availableWidth = result_list_view->ClientSize.Width - fixedWidth - 4;
+        result_list_view->Columns[5]->Width = Math::Max(180, availableWidth);
     }
 
     void MainForm::result_list_view_RetrieveItem(Object^, RetrieveVirtualItemEventArgs^ e)
@@ -650,6 +661,13 @@ namespace PS4_Cheater
             ClearResults();
         }
         FinishWork(e);
+        // Once the first scan succeeds, keep the scan data type and comparison
+        // fixed until the user starts a new scan.
+        if (!e->Cancelled && e->Error == nullptr)
+        {
+            valueTypeList->Enabled = false;
+            compareTypeList->Enabled = false;
+        }
     }
 
     void MainForm::next_scan_worker_RunWorkerCompleted(Object^, RunWorkerCompletedEventArgs^ e)
@@ -2015,7 +2033,7 @@ namespace PS4_Cheater
         value_1_box->Visible = between;
         value_label->Visible = between;
         and_label->Visible = between;
-        value_box->Width = (between ? and_label->Left - 4 : value_1_box->Right) - value_box->Left;
+        value_box->Width = (between ? and_label->Left - 4 : hex_box->Left - 4) - value_box->Left;
     }
 
 }
