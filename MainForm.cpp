@@ -213,6 +213,7 @@ namespace PS4_Cheater
                 scanValue0 = value_box->Text;
                 scanValue1 = value_1_box->Text;
                 scanIsHex = hex_box->Checked;
+                scanFast = fast_box->Checked;
                 if (memoryHelper->Length <= 0)
                     throw gcnew FormatException("Enter a value so the scanner knows how many bytes to search.");
                 if (memoryHelper->ParseFirstValue)
@@ -230,8 +231,15 @@ namespace PS4_Cheater
 
                 SetButtons(false);
                 new_scan_btn->Enabled = true;
-                valueTypeList->Enabled = false;
                 alignment_box->Enabled = false;
+                auto_pause_box->Enabled = false;
+                select_all->Enabled = false;
+                valueTypeList->Enabled = false;
+                writable_box->Enabled = false;
+                hex_box->Enabled = false;
+                filter_box->Enabled = false;
+                executable_box->Enabled = false;
+                fast_box->Enabled = false;
                 ScanStarted();
                 new_scan_worker->RunWorkerAsync();
                 new_scan_btn->Text = CONSTANT::STOP;
@@ -240,10 +248,17 @@ namespace PS4_Cheater
             {
                 valueTypeList->Enabled = true;
                 alignment_box->Enabled = true;
+                auto_pause_box->Enabled = true;
+                select_all->Enabled = true;
+                writable_box->Enabled = true;
+                hex_box->Enabled = true;
+                filter_box->Enabled = true;
+                executable_box->Enabled = true;
+				fast_box->Enabled = true;
                 refresh_btn->Enabled = false;
                 next_scan_btn->Enabled = false;
                 new_scan_btn->Text = CONSTANT::FIRST_SCAN;
-                result_list_view->Items->Clear();
+                ClearResults();
                 processManager->MappedSectionList->ClearResultList();
                 InitCompareTypeList(true);
             }
@@ -285,6 +300,7 @@ namespace PS4_Cheater
                 scanValue0 = value_box->Text;
                 scanValue1 = value_1_box->Text;
                 scanIsHex = hex_box->Checked;
+                scanFast = fast_box->Checked;
                 memoryHelper->InitNextScanMemoryHandler(safe_cast<String^>(compareTypeList->SelectedItem));
                 if (memoryHelper->Length <= 0)
                     throw gcnew InvalidOperationException("The selected scan value has an invalid length.");
@@ -378,13 +394,9 @@ namespace PS4_Cheater
 
         MappedSectionList^ sections = processManager->MappedSectionList;
         WorkerReturn^ ret = gcnew WorkerReturn();
-        ret->Items = gcnew List<ListViewItem^>();
+        ret->Ranges = gcnew List<ResultRange^>();
         ret->SectionChecks = gcnew array<bool>(sections->Count);
         ret->Results = sections->TotalResultCount();
-
-        String^ type = MemoryHelper::GetStringOfValueType(memoryHelper->ValueType);
-        const int maxResults = 0x1000;
-        int shown = 0;
 
         for (int idx = 0; idx < sections->Count; ++idx)
         {
@@ -394,48 +406,136 @@ namespace PS4_Cheater
             if (results == nullptr || !section->Check) continue;
 
             ret->SectionChecks[idx] = results->Count > 0;
-            for (results->Begin(); !results->End() && shown < maxResults; results->Next())
-            {
-                if (worker->CancellationPending) return false;
-                UInt32 offset = 0;
-                array<Byte>^ value = nullptr;
-                results->Get(offset, value);
-                ++shown;
+            if (results->Count == 0 || ret->Shown >= MAX_ROWS) continue;
 
-                UInt64 address = section->Start + offset;
-                if (refresh)
-                {
-                    if (worker->CancellationPending) return false;
-                    value = memoryHelper->GetBytesByType(address);
-                    results->Set(value);
-                    ReportProgressIfDue(worker, start + (int)(100.0f * shown / maxResults));
-                }
-
-                ListViewItem^ item = gcnew ListViewItem();
-                item->Text = NumberText::Address(address);
-                item->SubItems->Add(type);
-                item->SubItems->Add(memoryHelper->BytesToString(value));
-                item->SubItems->Add(memoryHelper->BytesToHexString(value));
-                item->SubItems->Add(sections->GetSectionName(idx));
-                ret->Items->Add(item);
-            }
+            results->BuildIndex();
+            ResultRange^ range = gcnew ResultRange();
+            range->List = results;
+            range->Start = section->Start;
+            range->Section = sections->GetSectionName(idx);
+            range->First = ret->Shown;
+            ret->Ranges->Add(range);
+            ret->Shown += Math::Min(results->Count, MAX_ROWS - ret->Shown);
         }
         if (worker->CancellationPending) return false;
         worker->ReportProgress(start + (int)(100 * percent), ret);
         return true;
     }
 
+    // The row for one result, kept so that its live value survives a repaint
+    ListViewItem^ MainForm::ResultRow(int index)
+    {
+        ListViewItem^ item;
+        if (resultRows->TryGetValue(index, item)) return item;
+
+        int low = 0, high = resultRanges->Count - 1;
+        while (low < high)
+        {
+            int middle = (low + high + 1) / 2;
+            if (resultRanges[middle]->First <= index) low = middle;
+            else high = middle - 1;
+        }
+        ResultRange^ range = resultRanges[low];
+        UInt32 offset = 0;
+        array<Byte>^ value = nullptr;
+        range->List->GetAt(index - range->First, offset, value);
+
+        item = gcnew ListViewItem(NumberText::Address(range->Start + offset));
+        item->UseItemStyleForSubItems = false;   // lets a changed value turn red
+        item->SubItems->Add(MemoryHelper::GetStringOfValueType(memoryHelper->ValueType));
+        item->SubItems->Add(memoryHelper->BytesToString(value));
+        item->SubItems->Add(memoryHelper->BytesToString(value));   // previous: as scanned
+        item->SubItems->Add(memoryHelper->BytesToHexString(value));
+        item->SubItems->Add(range->Section);
+
+        if (resultRows->Count >= 2000) resultRows->Clear();   // only recent rows are worth keeping
+        resultRows[index] = item;
+        return item;
+    }
+
+    void MainForm::result_list_view_RetrieveItem(Object^, RetrieveVirtualItemEventArgs^ e)
+    {
+        e->Item = ResultRow(e->ItemIndex);
+    }
+
+    void MainForm::ClearResults()
+    {
+        result_list_view->SelectedIndices->Clear();
+        result_list_view->VirtualListSize = 0;
+        resultRowCount = 0;
+        resultRows->Clear();
+        resultRanges->Clear();
+    }
+
     void MainForm::UpdateResultListUi(WorkerReturn^ ret)
     {
-        result_list_view->Items->Clear();
-        result_list_view->BeginUpdate();
-        result_list_view->Items->AddRange(ret->Items->ToArray());
-        result_list_view->EndUpdate();
+        ClearResults();
+        resultRanges = ret->Ranges;
+        resultRowCount = ret->Shown;
+        result_list_view->VirtualListSize = resultRowCount;
+        result_list_view->Invalidate();
+        resultReadFailed = false;
 
         for (int i = 0; i < section_list_box->Items->Count; ++i)
             section_list_box->SetItemChecked(i, ret->SectionChecks[visibleSections[i]]);
 
         msg->Text = ret->Results.ToString() + " results";
+        if (ret->Results > (UInt64)ret->Shown)
+            msg->Text += ", first " + ret->Shown.ToString() + " listed";
+    }
+
+    // Re-reads the rows on screen. "Previous" stays as the last scan saw it, which is
+    // also what the next scan compares against.
+    void MainForm::result_values_Tick(Object^, EventArgs^)
+    {
+        if (closing || !connectedToPS4 || resultReadFailed || WindowState == FormWindowState::Minimized
+            || resultRowCount == 0 || !result_list_view->IsHandleCreated) return;
+        if (new_scan_worker->IsBusy || next_scan_worker->IsBusy || update_result_list_worker->IsBusy) return;
+
+        // LVM_GETTOPINDEX and LVM_GETCOUNTPERPAGE; one extra for a partly visible row
+        int first = (int)ListMessage(result_list_view->Handle, 0x1027, IntPtr::Zero, IntPtr::Zero).ToInt64();
+        int page = (int)ListMessage(result_list_view->Handle, 0x1028, IntPtr::Zero, IntPtr::Zero).ToInt64();
+        int end = Math::Min(resultRowCount, first + page + 1);
+
+        int size = memoryHelper->Length;
+        try
+        {
+            for (int i = first; i < end;)
+            {
+                // Neighbouring results of one section share a read
+                UInt64 start = ParseHex(ResultRow(i)->Text), last = start;
+                String^ section = ResultRow(i)->SubItems[RESULT_LIST_SECTION]->Text;
+                int next = i + 1;
+                for (; next < end; ++next)
+                {
+                    UInt64 address = ParseHex(ResultRow(next)->Text);
+                    if (ResultRow(next)->SubItems[RESULT_LIST_SECTION]->Text != section
+                        || address - start > 4096) break;
+                    last = address;
+                }
+                array<Byte>^ block = memoryHelper->ReadMemory(start, (int)(last - start) + size);
+                for (; i < next; ++i)
+                {
+                    ListViewItem^ item = ResultRow(i);
+                    array<Byte>^ value = gcnew array<Byte>(size);
+                    Buffer::BlockCopy(block, (int)(ParseHex(item->Text) - start), value, 0, size);
+                    String^ text = memoryHelper->BytesToString(value);
+                    ListViewItem::ListViewSubItem^ cell = item->SubItems[RESULT_LIST_VALUE];
+                    if (cell->Text == text) continue;
+                    cell->Text = text;
+                    cell->ForeColor = text == item->SubItems[RESULT_LIST_PREVIOUS]->Text
+                        ? result_list_view->ForeColor : Color::Red;
+                    item->SubItems[RESULT_LIST_HEX]->Text = memoryHelper->BytesToHexString(value);
+                    result_list_view->RedrawItems(i, i, false);
+                }
+            }
+        }
+        catch (Exception^ e)
+        {
+            resultReadFailed = true;   // tried again after the next scan
+            msg->ForeColor = Color::Firebrick;
+            msg->Text = "Live values stopped: " + e->Message;
+        }
     }
 
     void MainForm::RunScan(BackgroundWorker^ worker, bool isNew, DoWorkEventArgs^ e)
@@ -444,22 +544,26 @@ namespace PS4_Cheater
         Interlocked::Exchange(progressLastReportTicks, System::Diagnostics::Stopwatch::GetTimestamp());
         worker->ReportProgress(0);
 
-        array<Task^>^ tasks = gcnew array<Task^>(MemoryHelper::num_threads);
-        for (int i = 0; i < tasks->Length; i++)
+        if (scanFast) RunFastScan(worker, isNew);
+        else
         {
-            ScanTask^ task = gcnew ScanTask();
-            task->Owner = this;
-            task->Worker = worker;
-            task->Value0 = scanValue0;
-            task->Value1 = scanValue1;
-            task->Id = i;
-            task->IsNew = isNew;
-            task->IsHex = scanIsHex;
-            task->Total = processManager->MappedSectionList->TotalMemorySize + 1;
-            tasks[i] = gcnew Task(gcnew Action(task, &ScanTask::Run));
-            tasks[i]->Start();
+            array<Task^>^ tasks = gcnew array<Task^>(MemoryHelper::num_threads);
+            for (int i = 0; i < tasks->Length; i++)
+            {
+                ScanTask^ task = gcnew ScanTask();
+                task->Owner = this;
+                task->Worker = worker;
+                task->Value0 = scanValue0;
+                task->Value1 = scanValue1;
+                task->Id = i;
+                task->IsNew = isNew;
+                task->IsHex = scanIsHex;
+                task->Total = processManager->MappedSectionList->TotalMemorySize + 1;
+                tasks[i] = gcnew Task(gcnew Action(task, &ScanTask::Run));
+                tasks[i]->Start();
+            }
+            Task::WaitAll(tasks);
         }
-        Task::WaitAll(tasks);
 
         if (worker->CancellationPending)
         {
@@ -470,6 +574,15 @@ namespace PS4_Cheater
         worker->ReportProgress(80);
         if (!UpdateResultListView(worker, false, 80, 0.2f) || worker->CancellationPending)
             e->Cancel = true;
+    }
+
+    void MainForm::RunFastScan(BackgroundWorker^ worker, bool isNew)
+    {
+        FastScanner^ scan = gcnew FastScanner(processManager->MappedSectionList, memoryHelper,
+            scanValue0, scanValue1, scanIsHex, isNew, worker);
+        scan->Start();
+        while (!scan->Wait(200)) ReportProgressIfDue(worker, (int)(scan->Progress * 80));
+        scan->Finish();
     }
 
     void MainForm::ScanSections(ScanTask^ task)
@@ -518,7 +631,7 @@ namespace PS4_Cheater
         if (e->Error != nullptr)
         {
             processManager->MappedSectionList->ClearResultList();
-            result_list_view->Items->Clear();
+            ClearResults();
             msg->Text = e->Error->GetBaseException()->Message;
         }
         else if (e->Cancelled) msg->Text = "Scan cancelled.";
@@ -534,7 +647,7 @@ namespace PS4_Cheater
         if (e->Cancelled)
         {
             processManager->MappedSectionList->ClearResultList();
-            result_list_view->Items->Clear();
+            ClearResults();
         }
         FinishWork(e);
     }
@@ -548,7 +661,7 @@ namespace PS4_Cheater
         {
             // A partial next scan must not leave sections at different scan generations.
             processManager->MappedSectionList->ClearResultList();
-            result_list_view->Items->Clear();
+            ClearResults();
         }
         FinishWork(e);
         if (e->Cancelled) next_scan_btn->Enabled = false;
@@ -593,12 +706,12 @@ namespace PS4_Cheater
 
     UInt64 MainForm::SelectedResultAddress()
     {
-        return ParseHex(result_list_view->SelectedItems[0]->SubItems[RESULT_LIST_ADDRESS]->Text);
+        return ParseHex(ResultRow(result_list_view->SelectedIndices[0])->SubItems[RESULT_LIST_ADDRESS]->Text);
     }
 
     void MainForm::result_list_view_hex_item_Click(Object^, EventArgs^)
     {
-        if (result_list_view->SelectedItems->Count == 1)
+        if (result_list_view->SelectedIndices->Count == 1)
             OpenHexEditor(SelectedResultAddress());
     }
 
@@ -711,14 +824,20 @@ namespace PS4_Cheater
 
     void MainForm::result_list_view_DoubleClick(Object^, EventArgs^)
     {
-        if (result_list_view->SelectedItems->Count == 1)
-            AddToCheatList(result_list_view->SelectedItems[0]);
+        if (result_list_view->SelectedIndices->Count == 1)
+            AddToCheatList(ResultRow(result_list_view->SelectedIndices[0]));
     }
 
     void MainForm::result_list_view_add_to_cheat_list_Click(Object^, EventArgs^)
     {
-        for each (ListViewItem ^ item in result_list_view->SelectedItems)
-            AddToCheatList(item);
+        int selected = result_list_view->SelectedIndices->Count;
+        if (selected > MAX_ADD)
+        {
+            MessageBox::Show("Select " + MAX_ADD.ToString() + " results or fewer to add at once.");
+            return;
+        }
+        for (int i = 0; i < selected; ++i)
+            AddToCheatList(ResultRow(result_list_view->SelectedIndices[i]));
     }
 
     // Writes the value shown in the grid to the console
@@ -1057,8 +1176,8 @@ namespace PS4_Cheater
 
     void MainForm::result_menu_Opening(Object^ sender, CancelEventArgs^)
     {
-        EnableItems(sender, result_list_view->SelectedItems->Count > 0);
-        result_hex_item->Enabled = result_list_view->SelectedItems->Count == 1;
+        EnableItems(sender, result_list_view->SelectedIndices->Count > 0);
+        result_hex_item->Enabled = result_list_view->SelectedIndices->Count == 1;
         result_asm_item->Enabled = result_hex_item->Enabled;
     }
 
@@ -1316,7 +1435,7 @@ namespace PS4_Cheater
                 live_cheats_box->Checked = false;
                 cheatList->Clear();
                 cheat_list_view->Rows->Clear();
-                result_list_view->Items->Clear();
+                ClearResults();
                 processManager->MappedSectionList->Clear();
                 section_list_box->Items->Clear();
                 visibleSections->Clear();
@@ -1334,7 +1453,7 @@ namespace PS4_Cheater
                 live_cheats_box->Checked = false;
                 cheatList->Clear();
                 cheat_list_view->Rows->Clear();
-                result_list_view->Items->Clear();
+                ClearResults();
                 processManager->MappedSectionList->Clear();
                 section_list_box->Items->Clear();
                 visibleSections->Clear();
@@ -1353,7 +1472,7 @@ namespace PS4_Cheater
             }
             Util::DefaultProcessID = info.Value.pid;
 
-            result_list_view->Items->Clear();
+            ClearResults();
             processManager->MappedSectionList->Clear();
             section_list_box->Items->Clear();
             visibleSections->Clear();
@@ -1532,7 +1651,7 @@ namespace PS4_Cheater
 
     void MainForm::result_list_view_disassemble_Click(Object^, EventArgs^)
     {
-        if (result_list_view->SelectedItems->Count == 1)
+        if (result_list_view->SelectedIndices->Count == 1)
             OpenDisassembler(SelectedResultAddress());
     }
 
@@ -1632,6 +1751,13 @@ namespace PS4_Cheater
         MappedSectionList^ sections = processManager->MappedSectionList;
         for (int i = 0; i < sections->Count; ++i)
         {
+            // Memory ruled out by Writable / Executable is also unticked, so it is never scanned
+            if (!ProtectionMatches(writable_box, (sections[i]->Prot & 2) != 0)
+                || !ProtectionMatches(executable_box, (sections[i]->Prot & 4) != 0))
+            {
+                sections->SectionCheck(i, false);
+                continue;
+            }
             if (filter_box->Checked)
             {
                 bool match = false;
@@ -1646,6 +1772,12 @@ namespace PS4_Cheater
         section_list_box->EndUpdate();
         updatingList = false;
         UpdateCounts();
+    }
+
+    // Checked: only memory with the flag. Unchecked: only without. Gray: either.
+    bool MainForm::ProtectionMatches(CheckBox^ box, bool has)
+    {
+        return box->CheckState == CheckState::Indeterminate || (box->CheckState == CheckState::Checked) == has;
     }
 
     void MainForm::UpdateCounts()
@@ -1678,7 +1810,7 @@ namespace PS4_Cheater
             live_cheats_box->Checked = false;
             cheatList->Clear();
             cheat_list_view->Rows->Clear();
-            result_list_view->Items->Clear();
+            ClearResults();
             processManager->MappedSectionList->Clear();
             section_list_box->Items->Clear();
             visibleSections->Clear();

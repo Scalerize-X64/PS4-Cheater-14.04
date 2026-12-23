@@ -36,26 +36,28 @@ namespace PS4_Cheater
         element_alignment = elementAlignment;
     }
 
+    // Number of set bits in bits 0..end, counted in parallel instead of one by one
     int ResultList::bit_count(UInt64 data, int end)
     {
-        int sum = 0;
-        for (int i = 0; i <= end; ++i)
-            if ((data & (1ULL << i)) != 0) ++sum;
-        return sum;
+        if (end < 63) data &= (1ULL << (end + 1)) - 1;
+        data -= (data >> 1) & 0x5555555555555555ULL;
+        data = (data & 0x3333333333333333ULL) + ((data >> 2) & 0x3333333333333333ULL);
+        data = (data + (data >> 4)) & 0x0F0F0F0F0F0F0F0FULL;
+        return (int)((data * 0x0101010101010101ULL) >> 56);
     }
 
+    // Index of set bit number pos (from 0), found by halving the range. -1 if there is none.
     int ResultList::bit_position(UInt64 data, int pos)
     {
-        int sum = 0;
-        for (int i = 0; i <= 63; ++i)
+        int index = 0;
+        for (int width = 32; width > 0; width >>= 1)
         {
-            if ((data & (1ULL << i)) != 0)
-            {
-                if (sum == pos) return i;
-                ++sum;
-            }
+            UInt64 low = data & ((1ULL << width) - 1);
+            int below = bit_count(low, 63);
+            if (pos < below) data = low;
+            else { pos -= below; data >>= width; index += width; }
         }
-        return -1;
+        return (data & 1) != 0 && pos == 0 ? index : -1;
     }
 
     void ResultList::Add(UInt32 memoryAddressOffset, array<Byte>^ memoryValue)
@@ -104,11 +106,13 @@ namespace PS4_Cheater
             buffer_tag_elem_count = 1;
         }
         count++;
+        mark_first = nullptr;   // index is out of date
     }
 
     void ResultList::Clear()
     {
         count = 0;
+        mark_first = nullptr;
         buffer_tag_offset = 0;
         buffer_tag_elem_count = 0;
         buffer_id = 0;
@@ -140,6 +144,63 @@ namespace PS4_Cheater
             buffer_tag_offset + OFFSET_SIZE + BIT_MAP_SIZE + element_size * buffer_tag_elem_count, element_size);
     }
 
+    // Walks the blocks in the same order and with the same page breaks as Next()
+    void ResultList::BuildIndex()
+    {
+        List<int>^ first = gcnew List<int>();
+        mark_page = gcnew List<int>();
+        mark_offset = gcnew List<int>();
+        int page = 0, offset = 0, block = 0;
+        for (int done = 0; done < count; ++block)
+        {
+            if (block % mark_every == 0) { first->Add(done); mark_page->Add(page); mark_offset->Add(offset); }
+            int n = bit_count(BitConverter::ToUInt64(buffer_list[page], offset + OFFSET_SIZE), 63);
+            done += n;
+            offset += OFFSET_SIZE + BIT_MAP_SIZE + element_size * n;
+            if (offset + OFFSET_SIZE + BIT_MAP_SIZE + element_size * 64 >= buffer_size
+                || BitConverter::ToUInt64(buffer_list[page], offset + OFFSET_SIZE) == 0) { ++page; offset = 0; }
+        }
+        mark_first = first;
+    }
+
+    void ResultList::GetAt(int index, UInt32% memoryAddressOffset, array<Byte>^% memoryValue)
+    {
+        if (index < 0 || index >= count) throw gcnew ArgumentOutOfRangeException("index");
+        if (mark_first == nullptr) BuildIndex();
+        int mark = mark_first->BinarySearch(index);
+        if (mark < 0) mark = ~mark - 1;   // the last mark before it
+        int done = mark_first[mark], page = mark_page[mark], offset = mark_offset[mark];
+        while (true)
+        {
+            array<Byte>^ dense = buffer_list[page];
+            UInt64 bitMap = BitConverter::ToUInt64(dense, offset + OFFSET_SIZE);
+            int n = bit_count(bitMap, 63);
+            if (index < done + n)
+            {
+                int element = index - done;
+                memoryAddressOffset = BitConverter::ToUInt32(dense, offset)
+                    + (UInt32)(bit_position(bitMap, element) * element_alignment);
+                memoryValue = gcnew array<Byte>(element_size);
+                Buffer::BlockCopy(dense, offset + OFFSET_SIZE + BIT_MAP_SIZE + element_size * element,
+                    memoryValue, 0, element_size);
+                return;
+            }
+            done += n;
+            offset += OFFSET_SIZE + BIT_MAP_SIZE + element_size * n;
+            if (offset + OFFSET_SIZE + BIT_MAP_SIZE + element_size * 64 >= buffer_size
+                || BitConverter::ToUInt64(dense, offset + OFFSET_SIZE) == 0) { ++page; offset = 0; }
+        }
+    }
+
+    void ResultList::Append(ResultList^ other)
+    {
+        if (other->count == 0) return;
+        if (count == 0) buffer_list->Clear();
+        buffer_list->AddRange(other->buffer_list);
+        count += other->count;
+        mark_first = nullptr;
+    }
+
     void ResultList::Begin()
     {
         iterator = 0;
@@ -159,7 +220,8 @@ namespace PS4_Cheater
         if (bit_count(bitMap, 63) <= buffer_tag_elem_count)
         {
             buffer_tag_offset += OFFSET_SIZE + BIT_MAP_SIZE + element_size * buffer_tag_elem_count;
-            if (buffer_tag_offset + OFFSET_SIZE + BIT_MAP_SIZE + element_size * 64 >= buffer_size)
+            if (buffer_tag_offset + OFFSET_SIZE + BIT_MAP_SIZE + element_size * 64 >= buffer_size
+                || BitConverter::ToUInt64(dense, buffer_tag_offset + OFFSET_SIZE) == 0)
             {
                 ++buffer_id;
                 buffer_tag_offset = 0;
@@ -282,6 +344,227 @@ namespace PS4_Cheater
                     newList->Add(offsets[i], newValue);
             }
         }
+    }
+
+    FastScanner::FastScanner(MappedSectionList^ list, MemoryHelper^ memoryHelper, String^ value0, String^ value1,
+        bool isHex, bool isNew, System::ComponentModel::BackgroundWorker^ backgroundWorker)
+    {
+        sections = list; memory = memoryHelper; newScan = isNew; worker = backgroundWorker;
+        MemoryHelper::StringToBytesHandler^ parser = isHex ? memory->HexStringToBytes : memory->StringToBytes;
+        if (memory->ParseFirstValue) first = parser(value0);
+        if (memory->ParseSecondValue) second = parser(value1);
+
+        for (int i = 0; i < sections->Count; ++i)
+        {
+            MappedSection^ section = sections[i];
+            if (!section->Check) continue;
+            if (newScan)
+            {
+                for (int at = 0; at < section->Length;)
+                {
+                    ScanPiece^ p = gcnew ScanPiece();
+                    p->Section = section; p->Start = (UInt32)at;
+                    p->Valid = Math::Min((int)PIECE, section->Length - at);
+                    // Extra bytes so a value crossing into the next piece is still found, once
+                    p->Length = p->Valid + Math::Min(memory->Length - 1, section->Length - at - p->Valid);
+                    pieces->Add(p);
+                    total += p->Valid;
+                    at += p->Valid;
+                }
+            }
+            else
+            {
+                RescanJob^ job = gcnew RescanJob();
+                job->Section = section; job->Source = section->ResultList;
+                job->Target = gcnew PS4_Cheater::ResultList(memory->Length, memory->Alignment);
+                job->Empty = job->Source == nullptr || job->Source->Count == 0;
+                if (!job->Empty) { job->Source->Begin(); total += job->Source->Count; }
+                jobs->Add(job);
+            }
+        }
+    }
+
+    double FastScanner::Progress::get()
+    {
+        return total == 0 ? 1.0 : (double)System::Threading::Interlocked::Read(done) / total;
+    }
+
+    void FastScanner::Start()
+    {
+        using namespace System::Threading::Tasks;
+        int reading = MemoryHelper::num_threads;   // one per connection to the console
+        int comparing = Math::Max(1, Math::Min(8, Environment::ProcessorCount - 1));
+        // Bounded, so reading cannot run far ahead of comparing and fill the PC's memory
+        queue = gcnew System::Collections::Concurrent::BlockingCollection<ScanPiece^>(4);
+        readers = reading;
+        tasks = gcnew array<Task^>(reading + comparing);
+        for (int i = 0; i < tasks->Length; ++i)
+        {
+            tasks[i] = i < reading
+                ? gcnew Task(gcnew Action<Object^>(this, &FastScanner::ReadLoop), (Object^)i, TaskCreationOptions::LongRunning)
+                : gcnew Task(gcnew Action(this, &FastScanner::CompareLoop), TaskCreationOptions::LongRunning);
+            tasks[i]->Start();
+        }
+    }
+
+    bool FastScanner::Wait(int milliseconds) { return System::Threading::Tasks::Task::WaitAll(tasks, milliseconds); }
+
+    // Keeps the first error and releases every thread that is waiting on the queue
+    void FastScanner::Fail(Exception^ e)
+    {
+        System::Threading::Interlocked::CompareExchange<Exception^>(error, e, nullptr);
+        stop->Cancel();
+    }
+
+    void FastScanner::ReadLoop(Object^ thread)
+    {
+        try
+        {
+            if (newScan) ReadPieces(safe_cast<int>(thread));
+            else ReadResults(safe_cast<int>(thread));
+        }
+        catch (OperationCanceledException^) {}
+        catch (Exception^ e) { Fail(e); }
+        finally
+        {
+            if (System::Threading::Interlocked::Decrement(readers) == 0) queue->CompleteAdding();
+        }
+    }
+
+    void FastScanner::ReadPieces(int thread)
+    {
+        while (!Stopping())
+        {
+            int i = System::Threading::Interlocked::Increment(nextPiece) - 1;
+            if (i >= pieces->Count) return;
+            ScanPiece^ p = pieces[i];
+            p->Buffer = memory->ReadMemory(p->Section->Start + p->Start, p->Length, thread);
+            queue->Add(p, stop->Token);
+        }
+    }
+
+    // Collects the next group of nearby results of a section, or nullptr when none are left
+    ScanPiece^ FastScanner::TakeResults(RescanJob^ job)
+    {
+        const UInt32 maxGap = 4096, maxBlock = 1024 * 1024;
+        const int maxCount = 65536;
+        System::Threading::Monitor::Enter(job);
+        try
+        {
+            if (job->Empty || job->Source->End()) return nullptr;
+            ScanPiece^ p = gcnew ScanPiece();
+            p->Job = job; p->Section = job->Section; p->Order = job->Taken++;
+            p->Offsets = gcnew List<UInt32>(); p->Old = gcnew List<array<Byte>^>();
+            while (!job->Source->End() && p->Offsets->Count < maxCount)
+            {
+                UInt32 offset = 0;
+                array<Byte>^ value = nullptr;
+                job->Source->Get(offset, value);
+                if (p->Offsets->Count > 0 && (offset - p->Offsets[p->Offsets->Count - 1] > maxGap
+                    || offset - p->Offsets[0] + memory->Length > maxBlock))
+                    break;
+                p->Offsets->Add(offset);
+                p->Old->Add(value);
+                job->Source->Next();
+            }
+            p->Start = p->Offsets[0];
+            p->Length = (int)(p->Offsets[p->Offsets->Count - 1] - p->Start) + memory->Length;
+            return p;
+        }
+        finally { System::Threading::Monitor::Exit(job); }
+    }
+
+    // Each thread takes a section of its own, then helps with any that are unfinished
+    void FastScanner::ReadResults(int thread)
+    {
+        RescanJob^ job = nullptr;
+        while (!Stopping())
+        {
+            ScanPiece^ p = job == nullptr ? nullptr : TakeResults(job);
+            if (p == nullptr)
+            {
+                int i = System::Threading::Interlocked::Increment(nextJob) - 1;
+                if (i < jobs->Count) { job = jobs[i]; continue; }
+                for each (RescanJob^ other in jobs)
+                {
+                    p = TakeResults(other);
+                    if (p != nullptr) { job = other; break; }
+                }
+                if (p == nullptr) return;
+            }
+            p->Buffer = memory->ReadMemory(p->Section->Start + p->Start, p->Length, thread);
+            queue->Add(p, stop->Token);
+        }
+    }
+
+    void FastScanner::CompareLoop()
+    {
+        try
+        {
+            for each (ScanPiece^ p in queue->GetConsumingEnumerable(stop->Token))
+                if (!worker->CancellationPending) Compare(p);
+        }
+        catch (OperationCanceledException^) {}
+        catch (Exception^ e) { Fail(e); }
+    }
+
+    void FastScanner::Compare(ScanPiece^ p)
+    {
+        if (newScan)
+        {
+            p->Found = gcnew PS4_Cheater::ResultList(memory->Length, memory->Alignment);
+            memory->CompareWithMemoryBufferNewScanner(first, second, p->Buffer, p->Found, p->Start, p->Valid);
+            p->Buffer = nullptr;
+            System::Threading::Interlocked::Add(done, (long long)p->Valid);
+            return;
+        }
+        array<Byte>^ value = gcnew array<Byte>(memory->Length);
+        p->Matches = gcnew List<int>();
+        for (int i = 0; i < p->Offsets->Count; ++i)
+        {
+            Buffer::BlockCopy(p->Buffer, (int)(p->Offsets[i] - p->Start), value, 0, value->Length);
+            if (memory->Comparer(first, second, p->Old[i], value)) p->Matches->Add(i);
+        }
+        p->Old = nullptr;
+        System::Threading::Interlocked::Add(done, (long long)p->Offsets->Count);
+        Store(p);
+    }
+
+    // ResultList needs rising addresses, so a block waits until those before it are in
+    void FastScanner::Store(ScanPiece^ piece)
+    {
+        RescanJob^ job = safe_cast<RescanJob^>(piece->Job);
+        System::Threading::Monitor::Enter(job->Waiting);
+        try
+        {
+            job->Waiting[piece->Order] = piece;
+            array<Byte>^ value = gcnew array<Byte>(memory->Length);
+            ScanPiece^ p;
+            while (job->Waiting->TryGetValue(job->Stored, p))
+            {
+                for each (int i in p->Matches)
+                {
+                    Buffer::BlockCopy(p->Buffer, (int)(p->Offsets[i] - p->Start), value, 0, value->Length);
+                    job->Target->Add(p->Offsets[i], value);
+                }
+                job->Waiting->Remove(job->Stored++);
+            }
+        }
+        finally { System::Threading::Monitor::Exit(job->Waiting); }
+    }
+
+    void FastScanner::Finish()
+    {
+        delete queue;
+        if (error != nullptr) throw gcnew Exception(error->Message, error);
+        if (worker->CancellationPending) return;
+
+        for (int i = 0; i < sections->Count; ++i)
+            if (!sections[i]->Check) sections[i]->ResultList = nullptr;
+            else if (newScan) sections[i]->ResultList = gcnew PS4_Cheater::ResultList(memory->Length, memory->Alignment);
+        // Pieces are listed in address order, so their results join up in order
+        for each (ScanPiece^ p in pieces) p->Section->ResultList->Append(p->Found);
+        for each (RescanJob^ job in jobs) job->Section->ResultList = job->Target;
     }
 
     void MappedSection::PointerSearchInit(MappedSectionList^ sections, MemoryHelper^ memoryHelper,

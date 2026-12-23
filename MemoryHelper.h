@@ -153,6 +153,26 @@ namespace PS4_Cheater
         CMP(Between)     { return Read<T>(n) <= Read<T>(v1) && Read<T>(n) >= Read<T>(v0); }
 #undef CMP
 
+        // Exact Value on numbers, read straight from the buffer: no copy and no delegate
+        // call for an offset that does not match. Matching is the same Near() as Exact().
+        template<typename T> void ScanExact(array<Byte>^ value0, array<Byte>^ buffer,
+            ResultList^ list, UInt32 baseAddress, int validLength, int alignment)
+        {
+            const int size = (int)sizeof(T);
+            const T target = Read<T>(value0);
+            int end = Math::Min(validLength, buffer->Length - size + 1);
+            if (end <= 0) return;
+            array<Byte>^ match = gcnew array<Byte>(size);
+            pin_ptr<Byte> pinned = &buffer[0];
+            const Byte* data = pinned;
+            for (int i = 0; i < end; i += alignment)
+                if (Near(target, *reinterpret_cast<const T*>(data + i)))
+                {
+                    Buffer::BlockCopy(buffer, i, match, 0, size);
+                    list->Add((UInt32)i + baseAddress, match);
+                }
+        }
+
         bool EqualBytes(array<Byte>^ v0, array<Byte>^ v1, array<Byte>^ o, array<Byte>^ n);
 
         template<typename T> void SelectComparer(PS4_Cheater::CompareType type)

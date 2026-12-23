@@ -76,8 +76,21 @@ namespace PS4_Cheater
         }
     };
 
+    // A jump drawn beside the listing. From and To are row numbers; To is -1 when
+    // the target is not listed, and Up then says which way it lies.
+    ref class JumpArrow
+    {
+    public:
+        int From, To, Lane; bool Up;
+        property int Low { int get() { return To < 0 ? From : Math::Min(From, To); } }
+        property int High { int get() { return To < 0 ? From : Math::Max(From, To); } }
+        static int ByLength(JumpArrow^ a, JumpArrow^ b) { return (a->High - a->Low).CompareTo(b->High - b->Low); }
+    };
+
     public ref class DisassemblerForm : Form
     {
+        List<JumpArrow^>^ arrows;
+        literal int ArrowColumn = 3;
         int pid;
         TextBox^ addressBox; TextBox^ bpBox; ComboBox^ bpType; ComboBox^ bpLength;
         ListView^ code; ListView^ breakpoints; DataGridView^ patches;
@@ -196,8 +209,18 @@ namespace PS4_Cheater
             Controls->Add(status);
 
             // Fill controls are added before Top bars so docking does not overlap them
-            code = Grid(main->Panel1, "Address", "Bytes", "Instruction");
+            code = Grid(main->Panel1, "Address", "Bytes", "Instruction", "");
             code->MultiSelect = false; code->HideSelection = false;
+            code->Columns[0]->Width = 105; code->Columns[2]->Width = 250; code->Columns[ArrowColumn]->Width = 60;
+            // Only the arrow column is drawn by hand; the rest keeps the standard look
+            arrows = gcnew List<JumpArrow^>();
+            code->OwnerDraw = true;
+            code->DrawColumnHeader += gcnew DrawListViewColumnHeaderEventHandler(this, &DisassemblerForm::DrawCodeHeader);
+            code->DrawSubItem += gcnew DrawListViewSubItemEventHandler(this, &DisassemblerForm::DrawCodeCell);
+            code->SelectedIndexChanged += gcnew EventHandler(this, &DisassemblerForm::RedrawArrows);
+            // Without double buffering the arrows flicker while scrolling
+            ListView::typeid->GetProperty("DoubleBuffered", System::Reflection::BindingFlags::Instance
+                | System::Reflection::BindingFlags::NonPublic)->SetValue(code, true, nullptr);
             System::Windows::Forms::ContextMenuStrip^ menu = gcnew System::Windows::Forms::ContextMenuStrip();
             menu->Items->Add("Assemble...", nullptr, gcnew EventHandler(this, &DisassemblerForm::AssembleHere));
             menu->Items->Add("NOP", nullptr, gcnew EventHandler(this, &DisassemblerForm::NopHere));
@@ -266,16 +289,17 @@ namespace PS4_Cheater
             patches = Editor(trainerPage);
             DataGridViewCheckBoxColumn^ onColumn = gcnew DataGridViewCheckBoxColumn();
             onColumn->HeaderText = "On"; onColumn->Width = 35; onColumn->ReadOnly = true; patches->Columns->Add(onColumn);
-            Column(patches, "Name", 120, true); Column(patches, "Address", 90, true);
+            Column(patches, "Name", 120, false); Column(patches, "Address", 90, true);
             Column(patches, "Previous value", 220, true); Column(patches, "New value", 220, true);
             patches->CellContentClick += gcnew DataGridViewCellEventHandler(this, &DisassemblerForm::ClickPatch);
+            patches->CellEndEdit += gcnew DataGridViewCellEventHandler(this, &DisassemblerForm::NameEdited);
             TableLayoutPanel^ tbar = Table(trainerPage, 3);
             Cell(tbar, "Load", gcnew EventHandler(this, &DisassemblerForm::Load_), 0, 0);
             Cell(tbar, "Save project", gcnew EventHandler(this, &DisassemblerForm::Save), 1, 0);
             Cell(tbar, "Remove", gcnew EventHandler(this, &DisassemblerForm::RemovePatch), 2, 0);
             Cell(tbar, "Export JSON", gcnew EventHandler(this, &DisassemblerForm::ExportJson), 0, 1);
             Cell(tbar, "Export SHN", gcnew EventHandler(this, &DisassemblerForm::ExportShn), 1, 1);
-            tbar->SetColumnSpan(tbar->GetControlFromPosition(1, 1), 2);
+            Cell(tbar, "Rename", gcnew EventHandler(this, &DisassemblerForm::RenamePatch), 2, 1);
 
             TabControl^ regTabs = gcnew TabControl(); regTabs->Dock = DockStyle::Fill; side->Panel2->Controls->Add(regTabs);
             BuildRegisterTabs(regTabs);
@@ -444,9 +468,95 @@ namespace PS4_Cheater
                 ListViewItem^ item = code->Items->Add((low + pos).ToString("X"));
                 item->SubItems->Add(BitConverter::ToString(data, pos, length)->Replace("-", " "));
                 item->SubItems->Add(text);
+                item->SubItems->Add("");   // jump arrows
                 item->Tag = low + pos;
                 pos += length;
             }
+            FindArrows();
+        }
+        // Target of a direct jmp, conditional jump or loop. Indirect jumps have none.
+        static bool JumpTarget(String^ text, UInt64% target)
+        {
+            int space = text->IndexOf(' ');
+            if (space < 0 || !(text->StartsWith("j") || text->StartsWith("loop"))) return false;
+            String^ operand = text->Substring(space + 1)->Trim();
+            if (operand->StartsWith("0x"))
+                return UInt64::TryParse(operand->Substring(2), NumberStyles::HexNumber, CultureInfo::InvariantCulture, target);
+            return UInt64::TryParse(operand, target);
+        }
+        // Lists the jumps and gives each its own lane so that overlapping lines stay apart
+        void FindArrows()
+        {
+            arrows->Clear();
+            Dictionary<UInt64, int>^ rows = gcnew Dictionary<UInt64, int>();
+            for (int i = 0; i < code->Items->Count; ++i) rows[safe_cast<UInt64>(code->Items[i]->Tag)] = i;
+            for (int i = 0; i < code->Items->Count; ++i)
+            {
+                UInt64 target = 0;
+                if (!JumpTarget(code->Items[i]->SubItems[2]->Text, target)) continue;
+                JumpArrow^ a = gcnew JumpArrow();
+                a->From = i; a->Up = target < safe_cast<UInt64>(code->Items[i]->Tag);
+                if (!rows->TryGetValue(target, a->To)) a->To = -1;
+                arrows->Add(a);
+            }
+            // Short jumps take the inner lanes
+            arrows->Sort(gcnew Comparison<JumpArrow^>(&JumpArrow::ByLength));
+            int lanes = 1;
+            for (int i = 0; i < arrows->Count; ++i)
+            {
+                JumpArrow^ a = arrows[i];
+                HashSet<int>^ used = gcnew HashSet<int>();
+                for (int j = 0; j < i; ++j)
+                    if (arrows[j]->Low <= a->High && a->Low <= arrows[j]->High) used->Add(arrows[j]->Lane);
+                while (used->Contains(a->Lane)) ++a->Lane;
+                lanes = Math::Max(lanes, a->Lane + 1);
+            }
+            code->Columns[ArrowColumn]->Width = Math::Max(40, 18 + lanes * 7);
+            code->Invalidate();
+        }
+        void RedrawArrows(Object^, EventArgs^) { code->Invalidate(); }
+        void DrawCodeHeader(Object^, DrawListViewColumnHeaderEventArgs^ e) { e->DrawDefault = true; }
+        void DrawCodeCell(Object^, DrawListViewSubItemEventArgs^ e)
+        {
+            if (e->ColumnIndex != ArrowColumn) { e->DrawDefault = true; return; }
+            System::Drawing::Rectangle b = e->Bounds;
+            SolidBrush^ back = gcnew SolidBrush(code->BackColor);
+            e->Graphics->FillRectangle(back, b);
+            delete back;
+            System::Drawing::Region^ clip = e->Graphics->Clip;
+            e->Graphics->SetClip(b);
+            int row = e->ItemIndex, mid = b.Top + b.Height / 2, left = b.Left + 2;
+            for each (JumpArrow^ a in arrows)
+            {
+                if (row < a->Low || row > a->High) continue;
+                // The selected instruction's jump is drawn thicker
+                Pen^ pen = gcnew Pen(Color::Firebrick, code->Items[a->From]->Selected ? 2.0f : 1.0f);
+                int x = b.Left + 10 + a->Lane * 7;
+                // Leaving and arriving lines sit at different heights, so one row can have both
+                int out_ = mid + 3, in_ = mid - 3;
+                if (a->To < 0)
+                {
+                    int end = a->Up ? b.Top + 1 : b.Bottom - 2, step = a->Up ? 3 : -3;
+                    e->Graphics->DrawLine(pen, left, mid, x, mid);
+                    e->Graphics->DrawLine(pen, x, mid, x, end);
+                    e->Graphics->DrawLine(pen, x, end, x - 3, end + step);
+                    e->Graphics->DrawLine(pen, x, end, x + 3, end + step);
+                }
+                else
+                {
+                    int top = a->Low == a->From ? out_ : in_, bottom = a->High == a->From ? out_ : in_;
+                    e->Graphics->DrawLine(pen, x, row == a->Low ? top : b.Top, x, row == a->High ? bottom : b.Bottom);
+                    if (row == a->From) e->Graphics->DrawLine(pen, left, out_, x, out_);
+                    if (row == a->To)
+                    {
+                        e->Graphics->DrawLine(pen, left, in_, x, in_);
+                        e->Graphics->DrawLine(pen, left, in_, left + 4, in_ - 3);
+                        e->Graphics->DrawLine(pen, left, in_, left + 4, in_ + 3);
+                    }
+                }
+                delete pen;
+            }
+            e->Graphics->Clip = clip;
         }
         // Lists the code around an address and puts that address in the middle of the view
         void Disassemble(UInt64 address)
@@ -1266,6 +1376,23 @@ namespace PS4_Cheater
             FillRow(row);
             try { Reload(); } catch (Exception^ ex) { Fail(ex); }
         }
+        void RenamePatch(Object^, EventArgs^)
+        {
+            if (patches->CurrentRow == nullptr) { status->Text = "Select a trainer entry first."; return; }
+            patches->CurrentCell = patches->CurrentRow->Cells[1];
+            patches->Focus();
+            patches->BeginEdit(true);
+        }
+        // The typed name is what project files, JSON and SHN carry. An empty one is refused.
+        void NameEdited(Object^, DataGridViewCellEventArgs^ e)
+        {
+            if (e->RowIndex < 0 || e->ColumnIndex != 1) return;
+            DataGridViewRow^ row = patches->Rows[e->RowIndex];
+            Object^ value = row->Cells[1]->Value;
+            String^ name = value == nullptr ? gcnew String("") : value->ToString()->Replace("\t", " ")->Trim();
+            if (name != "") PatchOf(row)->Name = name;
+            row->Cells[1]->Value = PatchOf(row)->Name;
+        }
         // Replaces one instruction, padding with NOPs
         void Write(String^ name, ListViewItem^ item, array<Byte>^ bytes)
         {
@@ -1777,6 +1904,7 @@ namespace PS4_Cheater
         {
             try
             {
+                patches->EndEdit();   // keep a name that is still being typed
                 if (patches->Rows->Count == 0) throw gcnew Exception("There are no patches to export.");
                 if (!AskHeader()) return;
                 // Build everything first so a bad patch never leaves half a file
@@ -1979,6 +2107,7 @@ namespace PS4_Cheater
         void Save(Object^, EventArgs^)
         {
             SaveFileDialog^ dlg = gcnew SaveFileDialog(); dlg->Filter = "Trainer project|*.trainer";
+            patches->EndEdit();
             if (dlg->ShowDialog(this) != System::Windows::Forms::DialogResult::OK) return;
             List<String^>^ lines = gcnew List<String^>();
             for each (Patch^ p in Patches())

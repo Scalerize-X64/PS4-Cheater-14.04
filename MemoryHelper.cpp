@@ -373,6 +373,21 @@ namespace PS4_Cheater
             throw gcnew InvalidOperationException("The scan value must contain at least one byte.");
         int alignment = Alignment;
         if (alignment <= 0) throw gcnew InvalidOperationException("Invalid scan alignment.");
+        if (CompareType == PS4_Cheater::CompareType::EXACT_VALUE)
+        {
+#define EXACT(kind, T) case ScanValueType::kind: \
+            ScanExact<T>(value0, buffer, newList, baseAddress, validLength, alignment); return
+            switch (ValueType)
+            {
+            EXACT(BYTE_TYPE, Byte); EXACT(SBYTE_TYPE, SByte);
+            EXACT(USHORT_TYPE, UInt16); EXACT(SHORT_TYPE, Int16);
+            EXACT(UINT_TYPE, UInt32); EXACT(INT_TYPE, Int32);
+            EXACT(ULONG_TYPE, UInt64); EXACT(LONG_TYPE, Int64);
+            EXACT(FLOAT_TYPE, float); EXACT(DOUBLE_TYPE, double);
+            }   // String and Hex take the general loop below
+#undef EXACT
+        }
+
         array<Byte>^ newValue = gcnew array<Byte>(length);
         array<Byte>^ dummy = gcnew array<Byte>(length);
         for (int i = 0; i < validLength && i + length <= buffer->Length; i += alignment)

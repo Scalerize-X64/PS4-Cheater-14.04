@@ -140,11 +140,17 @@ namespace PS4_Cheater
         result_list_view->HeaderStyle = ColumnHeaderStyle::Nonclickable;
         result_list_view->Dock = DockStyle::Fill;
         result_list_view->Columns->Add("Address", 120);
-        result_list_view->Columns->Add("Type", 120);
+        result_list_view->Columns->Add("Type", 90);
         result_list_view->Columns->Add("Value", 120);
+        result_list_view->Columns->Add("Previous", 120);
         result_list_view->Columns->Add("Hex", 120);
         result_list_view->Columns->Add("Section", 180);
         result_list_view->DoubleClick += ON(result_list_view_DoubleClick);
+        result_list_view->VirtualMode = true;
+        result_list_view->RetrieveVirtualItem +=
+            gcnew RetrieveVirtualItemEventHandler(this, &MainForm::result_list_view_RetrieveItem);
+        ListView::typeid->GetProperty("DoubleBuffered", System::Reflection::BindingFlags::Instance
+            | System::Reflection::BindingFlags::NonPublic)->SetValue(result_list_view, true, nullptr);
         System::Windows::Forms::ContextMenuStrip^ resultMenu = gcnew System::Windows::Forms::ContextMenuStrip(components);
         Item(resultMenu, "Add to Cheat List", ON(result_list_view_add_to_cheat_list_Click));
         resultMenu->Items->Add(gcnew ToolStripSeparator());
@@ -268,38 +274,60 @@ namespace PS4_Cheater
         section_list_menu->Opening += gcnew CancelEventHandler(this, &MainForm::section_menu_Opening);
         section_list_box->MouseDown += gcnew MouseEventHandler(this, &MainForm::section_list_box_MouseDown);
         section_list_box->ContextMenuStrip = section_list_menu;
-        Add(scan, section_list_box, 12, 3, 274, 170, T | B | L | R);
+        Add(scan, section_list_box, 12, 3, 274, 148, T | B | L | R);
 
-        Add(scan, MakeLabel("Selected:", Color::Black), 12, 182, 52, 12, B | L);
+        Add(scan, MakeLabel("Selected:", Color::Black), 12, 160, 52, 12, B | L);
         selected_label = MakeLabel("0", Color::Black);
         selected_label->AutoSize = false;
         selected_label->BorderStyle = BorderStyle::FixedSingle;
         selected_label->TextAlign = System::Drawing::ContentAlignment::MiddleRight;
-        Add(scan, selected_label, 68, 179, 66, 19, B | L);
-        Add(scan, MakeLabel("Total:", Color::Black), 148, 182, 36, 12, B | L);
+        Add(scan, selected_label, 68, 157, 66, 19, B | L);
+        Add(scan, MakeLabel("Total:", Color::Black), 148, 160, 36, 12, B | L);
         total_label = MakeLabel("0", Color::Black);
         total_label->AutoSize = false;
         total_label->BorderStyle = BorderStyle::FixedSingle;
         total_label->TextAlign = System::Drawing::ContentAlignment::MiddleRight;
-        Add(scan, total_label, 188, 179, 98, 19, B | L | R);
+        Add(scan, total_label, 188, 157, 98, 19, B | L | R);
 
         select_all = MakeCheck("Select All");
         select_all->Click += ON(select_all_check_box_Click);
-        Add(scan, select_all, 12, 206, 84, 16, B | L);
+        Add(scan, select_all, 12, 184, 84, 16, B | L);
         filter_box = MakeCheck("Filter");
         filter_box->CheckedChanged += ON(filter_Changed);
-        Add(scan, filter_box, 104, 206, 56, 16, B | L);
+        Add(scan, filter_box, 104, 184, 56, 16, B | L);
         filter_text = MakeText("anon, exe, Game, dlmalloc", 200);
         filter_text->TextChanged += ON(filter_Changed);
-        Add(scan, filter_text, 164, 203, 122, 21, B | L | R);
+        Add(scan, filter_text, 164, 181, 122, 21, B | L | R);
 
         alignment_box = MakeCheck("Alignment");
         alignment_box->Checked = true;
-        Add(scan, alignment_box, 12, 232, 78, 16, B | L);
+        Add(scan, alignment_box, 12, 210, 78, 16, B | L);
+
+        // Three states, as in Cheat Engine. Set before the handlers so no rebuild runs here.
+        writable_box = MakeCheck("Writable");
+        writable_box->ThreeState = true;
+        writable_box->CheckState = CheckState::Checked;
+        writable_box->CheckStateChanged += ON(filter_Changed);
+        Add(scan, writable_box, 104, 210, 72, 16, B | L);
+        executable_box = MakeCheck("Executable");
+        executable_box->ThreeState = true;
+        executable_box->CheckState = CheckState::Indeterminate;
+        executable_box->CheckStateChanged += ON(filter_Changed);
+        Add(scan, executable_box, 188, 210, 84, 16, B | L);
+        System::Windows::Forms::ToolTip^ tips = gcnew System::Windows::Forms::ToolTip(components);
+        tips->AutoPopDelay = 15000;
+        tips->SetToolTip(writable_box, "Unchecked:\nDo not scan writable memory\n\n"
+            "Checked:\nOnly scan writable memory\n\nGray:\nDon't care if it's writable memory or not");
+        tips->SetToolTip(executable_box, "Unchecked:\nDo not scan executable memory\n\n"
+            "Checked:\nOnly scan executable memory\n\nGray:\nDon't care if it's executable memory or not");
+
         live_cheats_box = MakeCheck("Live Cheats");
-        Add(scan, live_cheats_box, 104, 232, 84, 16, B | L);
+        Add(scan, live_cheats_box, 12, 232, 84, 16, B | L);
         auto_pause_box = MakeCheck("Auto pause");
-        Add(scan, auto_pause_box, 204, 232, 82, 16, B | L);
+        Add(scan, auto_pause_box, 104, 232, 82, 16, B | L);
+        fast_box = MakeCheck("Fast Scan");
+        fast_box->Checked = true;
+        Add(scan, fast_box, 188, 232, 84, 16, B | L);
 
         // Value row
         Add(scan, MakeLabel("Value:", Color::Black), 66, 260, 41, 12, B | L);
@@ -377,6 +405,11 @@ namespace PS4_Cheater
         refresh_lock->Interval = 500;
         refresh_lock->Tick += ON(refresh_lock_Tick);
         refresh_lock->Enabled = true;
+
+        System::Windows::Forms::Timer^ result_values = gcnew System::Windows::Forms::Timer(components);
+        result_values->Interval = 1000;
+        result_values->Tick += ON(result_values_Tick);
+        result_values->Enabled = true;
 
         connection_worker = gcnew BackgroundWorker();
         connection_worker->WorkerSupportsCancellation = true;

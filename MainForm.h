@@ -30,15 +30,43 @@ namespace PS4_Cheater
         literal int RESULT_LIST_ADDRESS = 0;
         literal int RESULT_LIST_TYPE = 1;
         literal int RESULT_LIST_VALUE = 2;
+        literal int RESULT_LIST_PREVIOUS = 3;
+        literal int RESULT_LIST_HEX = 4;
+        literal int RESULT_LIST_SECTION = 5;
+        bool resultReadFailed;
+        void result_values_Tick(Object^ sender, EventArgs^ e);
         literal int DEBUG_SERVER_PORT = 744;
+
+        // The results of one section, and where they start in the list
+        ref class ResultRange
+        {
+        public:
+            PS4_Cheater::ResultList^ List;
+            UInt64 Start;
+            String^ Section;
+            int First;
+        };
 
         ref class WorkerReturn
         {
         public:
-            List<ListViewItem^>^ Items;
+            List<ResultRange^>^ Ranges;
+            int Shown;
             array<bool>^ SectionChecks;
             UInt64 Results;
         };
+
+        // The list is virtual: rows are built only when Windows asks to draw them
+        literal int MAX_ROWS = 100000000;    // the most a Windows list can hold
+        literal int MAX_ADD = 1000;          // cheats added in one go
+        List<ResultRange^>^ resultRanges = gcnew List<ResultRange^>();
+        Dictionary<int, ListViewItem^>^ resultRows = gcnew Dictionary<int, ListViewItem^>();
+        int resultRowCount;
+        [System::Runtime::InteropServices::DllImport("user32.dll", EntryPoint = "SendMessage")]
+        static IntPtr ListMessage(IntPtr window, int message, IntPtr w, IntPtr l);
+        ListViewItem^ ResultRow(int index);
+        void ClearResults();
+        void result_list_view_RetrieveItem(Object^ sender, RetrieveVirtualItemEventArgs^ e);
 
         // One per reader thread; replaces the C# lambdas
         ref class ScanTask
@@ -82,9 +110,10 @@ namespace PS4_Cheater
         String^ scanValue0;
         String^ scanValue1;
         bool scanIsHex;
+        bool scanFast;
         System::Diagnostics::Stopwatch^ scanClock = gcnew System::Diagnostics::Stopwatch();
         BackgroundWorker^ connection_worker; BackgroundWorker^ payload_worker;
-        CheckBox^ alignment_box; CheckBox^ hex_box; CheckBox^ select_all;
+        CheckBox^ alignment_box; CheckBox^ writable_box; CheckBox^ executable_box; CheckBox^ fast_box; CheckBox^ hex_box; CheckBox^ select_all;
         CheckedListBox^ section_list_box;
         System::Windows::Forms::ContextMenuStrip^ section_list_menu;
         ListView^ result_list_view;
@@ -118,6 +147,7 @@ namespace PS4_Cheater
         void UpdateResultListUi(WorkerReturn^ ret);
         void RunScan(BackgroundWorker^ worker, bool isNew, DoWorkEventArgs^ e);
         void ScanSections(ScanTask^ task);
+        void RunFastScan(BackgroundWorker^ worker, bool isNew);
         void new_scan_worker_DoWork(Object^ sender, DoWorkEventArgs^ e);
         void next_scan_worker_DoWork(Object^ sender, DoWorkEventArgs^ e);
         void update_result_list_worker_DoWork(Object^ sender, DoWorkEventArgs^ e);
@@ -191,6 +221,7 @@ namespace PS4_Cheater
         void RebuildSectionList();
         void UpdateCounts();
         void filter_Changed(Object^ sender, EventArgs^ e);
+        static bool ProtectionMatches(CheckBox^ box, bool has);
         void SetProgress(int percent);
         void ScanStarted();
         void ScanFinished();
